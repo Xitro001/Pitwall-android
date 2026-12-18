@@ -73,12 +73,43 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        val err = Inventory.lastError(this)
-        status.text = (if (err != null) "Poslední chyba: $err\n\n" else "") + when {
+        status.text = diagnostics() + when {
             !Settings.canDrawOverlays(this) -> "Okno nad hrou zatím není povolené."
             CaptureService.running -> "Běží. Otevři F1 Clash."
             else -> "Připraveno ke spuštění."
         }
+    }
+
+    /** What happened last time: version, errors and why Android ended the app. */
+    private fun diagnostics(): String {
+        val sb = StringBuilder()
+        val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "?" }
+        sb.append("Verze $ver\n")
+        Inventory.lastError(this)?.let { sb.append("Poslední chyba: $it\n") }
+        Inventory.noteText(this, "end")?.let { sb.append("Konec služby: $it\n") }
+        Inventory.noteText(this, "alive")?.let { sb.append("Naposledy běžel: $it\n") }
+        Inventory.noteText(this, "trim")?.let { sb.append("Systém hlásil málo paměti: $it\n") }
+        if (Build.VERSION.SDK_INT >= 30) try {
+            val am = getSystemService(android.app.ActivityManager::class.java)
+            val ex = am.getHistoricalProcessExitReasons(packageName, 0, 1).firstOrNull()
+            if (ex != null) {
+                val why = when (ex.reason) {
+                    android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "málo paměti"
+                    android.app.ApplicationExitInfo.REASON_CRASH -> "pád aplikace"
+                    android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "pád v nativním kódu"
+                    android.app.ApplicationExitInfo.REASON_ANR -> "aplikace neodpovídala"
+                    android.app.ApplicationExitInfo.REASON_SIGNALED -> "systém proces zabil"
+                    android.app.ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "moc velká spotřeba"
+                    android.app.ApplicationExitInfo.REASON_USER_REQUESTED -> "ukončeno uživatelem"
+                    android.app.ApplicationExitInfo.REASON_USER_STOPPED -> "vynuceně zastaveno"
+                    android.app.ApplicationExitInfo.REASON_EXIT_SELF -> "aplikace skončila sama"
+                    else -> "jiný důvod"
+                }
+                val t = java.text.SimpleDateFormat("d.M. HH:mm:ss").format(java.util.Date(ex.timestamp))
+                sb.append("Android: $t $why (kód ${ex.reason}) ${ex.description ?: ""}\n")
+            }
+        } catch (_: Exception) {}
+        return sb.append("\n").toString()
     }
 
     private fun start() {

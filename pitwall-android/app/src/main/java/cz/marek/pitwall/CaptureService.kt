@@ -51,6 +51,13 @@ class CaptureService : Service() {
     private var cropL = 0; private var cropR = 0
 
     private var dpi = 0
+    private var endReason = "služba ukončena systémem"
+    private var ticks = 0
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        Inventory.note(this, "trim", "úroveň $level")
+    }
 
     /** When the game turns the tablet to portrait (or back), resize the capture so it keeps working. */
     private fun checkRotation() {
@@ -59,7 +66,7 @@ class CaptureService : Service() {
         getSystemService(WindowManager::class.java).defaultDisplay.getRealMetrics(dm)
         if (dm.widthPixels == sw && dm.heightPixels == sh) return
         sw = dm.widthPixels; sh = dm.heightPixels
-        cw = min(sw, 2400); ch = (sh.toLong() * cw / sw).toInt()
+        cw = min(sw, 900); ch = (sh.toLong() * cw / sw).toInt()
         dpi = dm.densityDpi * cw / sw
         val old = reader
         val r = ImageReader.newInstance(cw, ch, PixelFormat.RGBA_8888, 2)
@@ -89,7 +96,7 @@ class CaptureService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
+        if (intent?.action == ACTION_STOP) { endReason = "zastaveno ručně"; stopSelf(); return START_NOT_STICKY }
         if (running) return START_NOT_STICKY
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e -> Inventory.saveError(this, e); prev?.uncaughtException(t, e) }
@@ -102,14 +109,14 @@ class CaptureService : Service() {
         val mp = mpm.getMediaProjection(code, data) ?: run { stopSelf(); return START_NOT_STICKY }
         projection = mp
         mp.registerCallback(object : MediaProjection.Callback() {
-            override fun onStop() { Inventory.saveError(this@CaptureService, null, "Systém ukončil nahrávání obrazovky."); stopSelf() }
+            override fun onStop() { endReason = "systém ukončil nahrávání obrazovky"; Inventory.saveError(this@CaptureService, null, "Systém ukončil nahrávání obrazovky."); stopSelf() }
         }, handler)
 
         val dm = DisplayMetrics()
         @Suppress("DEPRECATION")
         getSystemService(WindowManager::class.java).defaultDisplay.getRealMetrics(dm)
         sw = dm.widthPixels; sh = dm.heightPixels
-        cw = min(sw, 2400); ch = (sh.toLong() * cw / sw).toInt()
+        cw = min(sw, 900); ch = (sh.toLong() * cw / sw).toInt()
         val r = ImageReader.newInstance(cw, ch, PixelFormat.RGBA_8888, 2)
         reader = r
         display = mp.createVirtualDisplay("pitwall", cw, ch, dm.densityDpi * cw / sw,
@@ -127,6 +134,7 @@ class CaptureService : Service() {
         override fun run() {
             if (!running) return
             try {
+                if (ticks++ % 2 == 0) Inventory.note(this@CaptureService, "alive", "běžel")
                 checkRotation()
                 if (!busy) capture()
             } catch (e: Throwable) {
@@ -196,6 +204,7 @@ class CaptureService : Service() {
     }
 
     override fun onDestroy() {
+        Inventory.note(this, "end", endReason)
         running = false
         handler.removeCallbacksAndMessages(null)
         try { overlay?.hide() } catch (_: Exception) {}
@@ -234,6 +243,10 @@ object Inventory {
         val text = msg ?: (e?.let { it.javaClass.simpleName + ": " + it.message + "\n" + it.stackTrace.take(4).joinToString("\n") } ?: "")
         p(c).edit().putString("err", java.text.SimpleDateFormat("d.M. HH:mm:ss").format(java.util.Date()) + " " + text).commit()
     }
+    fun note(c: Context, key: String, text: String) {
+        p(c).edit().putString(key, java.text.SimpleDateFormat("d.M. HH:mm:ss").format(java.util.Date()) + " " + text).apply()
+    }
+    fun noteText(c: Context, key: String) = p(c).getString(key, null)
     fun lastError(c: Context) = p(c).getString("err", null)
     fun clearError(c: Context) { p(c).edit().remove("err").apply() }
 
